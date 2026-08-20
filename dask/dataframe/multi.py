@@ -130,6 +130,28 @@ def merge_chunk(
                 kwargs["how"] = "inner"
     out = lhs.merge(rhs, *args, **kwargs)
 
+    # When the right frame is empty, pandas preserves the left index for a
+    # left-index/right-column merge.  With a non-empty right frame, unmatched
+    # rows instead get a missing right index.  Partitioned merges must not let
+    # the local emptiness of a right partition change the result index.
+    if (
+        len(out) > 0
+        and len(rhs) == 0
+        and kwargs.get("how") == "left"
+        and left_index
+        and not right_index
+        and kwargs.get("right_on") is not None
+        and not isinstance(result_meta.index, pd.MultiIndex)
+    ):
+        try:
+            out.index = pd.Index(
+                [np.nan] * len(out),
+                dtype=empty_index_dtype,
+                name=result_meta.index.name,
+            )
+        except (TypeError, ValueError):
+            out.index = pd.Index([np.nan] * len(out), name=result_meta.index.name)
+
     # Workaround for pandas bug where if the left frame of a merge operation is
     # empty, the resulting dataframe can have columns in the wrong order.
     # https://github.com/pandas-dev/pandas/issues/9937
